@@ -1,0 +1,14 @@
+.env
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Gerados em execução
+logs/
+
+# Dados baixados
+data/*
+!data/.gitkeep
