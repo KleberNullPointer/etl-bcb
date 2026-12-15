@@ -47,3 +47,18 @@ Testar a API no navegador antes de escrever qualquer código mostrou coisas que 
 - Como juntar séries com frequências diferentes (diária só em dias úteis, diária em todos os dias e mensal)?
 - Qual tamanho de janela de datas usar na extração: o máximo permitido ou um valor mais conservador?
 - Como tratar o IPCA, que é variação mensal e não um índice acumulado?
+- As versões do meu ambiente (pandas 3.1.2) e as do container do Airflow vão coincidir na Fase 4? A imagem do Airflow traz suas próprias bibliotecas, e pode haver conflito ou comportamento diferente.
+
+## Fase 1: ambiente Python e experimento com requests
+
+### Resultados do experimento
+- O `requests` codifica as barras das datas como `%2F` na URL, e a API aceitou normalmente (status 200).
+- Janela maior que 10 anos: status 406 e o corpo vem como `dict` (um erro), não como lista.
+- O `raise_for_status()` só diz "406 Client Error: Not Acceptable" e a URL. A mensagem explicativa do BCB não aparece, então preciso montar a exceção por conta própria, incluindo o texto do corpo da resposta.
+- A conversão funciona: `pd.to_datetime(..., format="%d/%m/%Y")` e `pd.to_numeric` transformam as colunas em `datetime64` e `float64`.
+
+### Versões e ambiente
+- Versões em uso, conferidas com `pip show`: pandas 3.1.2 e requests 2.34.2.
+- Num primeiro experimento, as colunas apareciam como `object`; depois, como `str`. Minha hipótese (não verificada) é que isso aconteceu por eu ter trocado o Python global pelo ambiente virtual, com versões diferentes do pandas.
+- **Decisão:** fixar versões exatas no `requirements.txt` (`pandas==3.1.2` e `requests==2.34.2`). Motivo: reprodutibilidade. Quem clonar o repositório, ou rodar em outra máquina daqui a meses, terá o mesmo comportamento que eu vi, sem surpresas de atualização de biblioteca. Em troca, vou ter que atualizar as versões manualmente.
+- Fixei só as duas bibliotecas que uso diretamente. As dependências indiretas (numpy etc.) o `pip` resolve sozinho.
