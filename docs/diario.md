@@ -202,6 +202,58 @@ Escrevi `sql/01-schema.sql` e testei no container. Ao recriar o banco (`docker c
 
 **Pendências:** carregar essas linhas no Postgres (2.4), incluindo o registro de cargas e o upsert.
 
+### 2.4 Carga no Postgres (`src/load.py`)
+
+**O que fiz:** escrevi a carga que pega o DataFrame transformado e grava em `silver.observacao`, registrando cada execução na tabela `silver.carga`. A conexão vem de variáveis de ambiente (arquivo `.env`), sem senha no código.
+
+**Decisões:**
+
+| Decisão | O que escolhi | Por quê |
+|---|---|---|
+| Quando a `ultima_carga_id` muda | Só quando o **valor** da linha muda | Combina com o significado da coluna ("última carga que inseriu ou atualizou") e evita reescrever milhares de linhas idênticas a cada execução. Comparação numérica: `0.10` e `0.1` contam como o mesmo valor |
+| Registro da carga | A carga é criada e confirmada (commit) **antes** dos dados | Se os dados forem desfeitos por um erro, o registro com status `falha` precisa sobreviver. Sem isso, uma execução que falhou não deixaria rastro |
+| Granularidade | Uma carga por execução, com as três séries em **tudo ou nada** | Estado sempre consistente: ou todas as séries entram, ou nenhuma. O resultado é uma linha em `carga` por execução |
+| `valor` | Enviado como texto, com conversão para `NUMERIC` no SQL | Não passa por `float`, então a exatidão se mantém até o banco |
+| `primeira_carga_id` | Nunca é alterada em reprocessamentos | Permite saber de que carga cada linha veio originalmente |
+
+Dependências novas fixadas no `requirements.txt`: `psycopg` e `psycopg-binary` (versão: 3.3.10 ) e `python-dotenv` (versão: 1.2.4).
+
+**Resultado das execuções:**
+
+| Execução | Carga | Inseridas | Atualizadas | Status |
+|---|---|---|---|---|
+| 1ª | 1 | 6881 (2748 + 4002 + 131) | 0 | sucesso |
+| 2ª (mesmos dados) | 2 | 0 | 0 | sucesso |
+
+- Contagens no banco após a primeira carga: dólar 2748 linhas (2016-01-04 a 2026-12-15), Selic 4002 (2016-01-01 a 2026-12-15) e IPCA 131 (2016-01-01 a 2026-11-01). Batem com os arquivos brutos.
+- O IPCA manteve os zeros finais (`0.90`), confirmando que o valor chega ao `NUMERIC` sem passar por `float`.
+- A segunda execução não inseriu nem alterou nada, o que mostra que o pipeline pode rodar todo dia sem duplicar dados (idempotência). Confirmei que as contagens continuaram iguais (confirme).
+- Os horários da tabela de cargas aparecem em UTC (`02:31` UTC corresponde a 23h31 no horário de Brasília).
+
+**O que aprendi:** separar o registro da carga da transação dos dados parece um detalhe, mas é o que garante que uma falha deixe rastro. E contar "inseridas" e "atualizadas" a partir das colunas de primeira e última carga foi uma forma de usar a própria modelagem como fonte de monitoramento.
+
+
+### Episódio: conflito na porta 5432
+
+**O problema:** ao rodar o `load.py` pela primeira vez, a conexão falhou com "autenticação do tipo senha falhou para o usuário etl".
+
+**Como investiguei:**
+1. Primeira hipótese: troquei a senha no `.env` sem recriar o volume. O Postgres só lê `POSTGRES_PASSWORD` na criação do volume, então refiz tudo com `docker compose down -v` e `up -d`.
+2. O `up` falhou com um erro diferente: `bind: An attempt was made to access a socket in a way forbidden by its access permissions` na porta 5432.
+3. Verifiquei se a porta estava numa faixa reservada do Windows (`netsh interface ipv4 show excludedportrange protocol=tcp`): não estava.
+4. Descobri quem usava a porta (`Get-NetTCPConnection -LocalPort 5432`) e identifiquei o processo (`Get-Process -Id 7220`): era um **PostgreSQL instalado no Windows**.
+
+**A causa:** esse Postgres local ocupava a 5432, e o `load.py` estava conectando nele, não no container. Por isso o erro de senha: o usuário `etl` não existe lá. O erro de autenticação apontava para o lugar errado, porque quem respondia não era o banco do projeto.
+
+**A solução:** publicar o container do projeto em outra porta (`POSTGRES_PORT=5433` no `.env`). O Compose e o `load.py` leem a mesma variável, então não precisei mudar código. Também restringi a publicação da porta a `127.0.0.1`, para o banco aceitar só conexões da própria máquina. O `.env.example` continua com 5432, que é o padrão.
+
+**O que aprendi:** um erro de autenticação nem sempre significa senha errada: pode significar que estou falando com outro servidor. Descobrir quem escuta uma porta antes de mexer na senha teria poupado uma volta.
+
+### Pendências
+
+- Fase 3: regras de qualidade de dados (completude da Selic, saltos no dólar, meses do IPCA).
+- Fase 4: orquestração com Airflow e retry (distinguir erros passageiros de definitivos).
+- Gold: alinhar o dólar (só dias úteis) com a Selic (todos os dias).
 ### Dúvidas abertas (atualizadas)
 
 - Como juntar séries com frequências diferentes (dólar só em dias úteis, Selic todos os dias, IPCA mensal)? Fica para a camada gold.
