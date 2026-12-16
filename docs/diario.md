@@ -151,6 +151,25 @@ A parte mais dificil da modelagem foi tentar entender o que seria melhor para ad
 - Explorar os JSONs brutos com pandas antes de escrever a transformação: checar duplicados na fronteira entre janelas, ordem das datas, nulos e quantas casas decimais cada série tem (confirme se já fez).
 - Decidir como manter `valor` durante a transformação: texto ou `Decimal`, em vez de `float`, para preservar a exatidão até chegar ao `NUMERIC`.
 
+
+### 2.2 Schema SQL e testes de restrições
+
+Escrevi `sql/01-schema.sql` e testei no container. Ao recriar o banco (`docker compose down -v` e `up`), o schema é criado sozinho na inicialização.
+
+| Teste | Resultado |
+|---|---|
+| Fonte inválida (`XYZ`) | Recusado: `serie_fonte_check` |
+| Observação de série inexistente | Recusado: chave estrangeira composta `(fonte, cod_fonte)` |
+| Observação com carga inexistente | Recusado: chave estrangeira da carga |
+| `valor` nulo | Recusado: `not-null` |
+| Carga nula | Recusado: `not-null` |
+| Status inválido na carga | Recusado: `carga_status_check` |
+| Carga finalizada antes de iniciada | Recusado: `carga_check` |
+| Observação duplicada | Recusado: chave primária `observacao_pkey` |
+| Observação válida | Aceita |
+
+**O que observei:** os ids da tabela de cargas têm lacunas, porque inserções que falham consomem a sequência (vi os ids 2 e 3 nas mensagens de erro). Os horários aparecem em UTC porque o container usa esse fuso; o `TIMESTAMPTZ` guarda o instante exato.
+
 ### Dúvidas abertas (atualizadas)
 
 - Como juntar séries com frequências diferentes (dólar só em dias úteis, Selic todos os dias, IPCA mensal)? Fica para a camada gold.
