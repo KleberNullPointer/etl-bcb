@@ -170,6 +170,38 @@ Escrevi `sql/01-schema.sql` e testei no container. Ao recriar o banco (`docker c
 
 **O que observei:** os ids da tabela de cargas têm lacunas, porque inserções que falham consomem a sequência (vi os ids 2 e 3 nas mensagens de erro). Os horários aparecem em UTC porque o container usa esse fuso; o `TIMESTAMPTZ` guarda o instante exato.
 
+### 2.3 Exploração dos dados brutos
+
+| Série | Registros | Duplicados | Primeira data | Última data | Casas decimais |
+|---|---|---|---|---|---|
+| 1 (dólar) | 2748 | 0 | 2016-01-04 | 2026-12-15 | 4 |
+| 432 (Selic) | 4002 | 0 | 2016-01-01 | 2026-12-15 | 2 |
+| 433 (IPCA) | 131 | 0 | 2016-01-01 | 2026-11-01 | 2 |
+
+- Os totais são a soma exata dos arquivos das duas janelas: não há duplicados na fronteira, como esperado de janelas sem sobreposição.
+- Dólar: além dos fins de semana (intervalo de 3 dias), há intervalos de 2, 4 e 5 dias, que correspondem a feriados. Isso afeta a junção com a Selic na camada gold.
+- Selic: série contínua, todos os intervalos são de 1 dia.
+- IPCA: datas sempre no dia 1; o último mês disponível é novembro de 2026. Há 13 meses com variação negativa (deflação), que são valores válidos.
+- Casas decimais: 4 no dólar, 2 na Selic e no IPCA. Isso confirma a escolha de `NUMERIC` sem precisão fixa, que preserva cada valor como veio.
+### 2.3 Transformação (`src/transform.py`)
+
+**O que fiz:** escrevi a transformação que lê os JSONs brutos de uma série, junta as janelas e devolve um DataFrame no formato da tabela `silver.observacao` (colunas `fonte`, `cod_fonte`, `metrica`, `data`, `valor`).
+
+**Decisões:**
+
+| Decisão | O que escolhi | Por quê |
+|---|---|---|
+| `valor` | Validado como número, mas mantido como texto | O banco usa `NUMERIC` pela exatidão; passar por `float` reintroduziria ponto flutuante |
+| `data` | Objetos `date` do Python | Entram direto na coluna `DATE` na carga |
+| Valor vazio, não numérico ou infinito | A transformação falha com erro | Prefiro parar a esconder um dado ruim; na Fase 3 posso refinar |
+| Mesma data com valores diferentes | Erro | Não há como saber qual valor está certo |
+| Mesma data com o mesmo valor | Mantém uma só | Proteção contra duplicados na fronteira das janelas |
+| Valores negativos | Aceitos | O IPCA tem deflação legítima (13 meses negativos) |
+
+**Resultado:** as três séries transformaram sem erro, com 2748 (dólar), 4002 (Selic) e 131 (IPCA) linhas, iguais à soma dos arquivos brutos. Como o valor é mantido como texto, o IPCA preserva o zero final (`0.90`, em vez de `0.9`).
+
+**Pendências:** carregar essas linhas no Postgres (2.4), incluindo o registro de cargas e o upsert.
+
 ### Dúvidas abertas (atualizadas)
 
 - Como juntar séries com frequências diferentes (dólar só em dias úteis, Selic todos os dias, IPCA mensal)? Fica para a camada gold.
@@ -177,3 +209,4 @@ Escrevi `sql/01-schema.sql` e testei no container. Ao recriar o banco (`docker c
 - As versões do meu ambiente e as do container do Airflow vão coincidir na Fase 4?
 - Falha parcial na extração: manter as janelas já salvas ou tudo-ou-nada? (ainda em aberto)
 - Série mensal: vale uma regra especial para não dividir o IPCA em janelas de 10 anos? (ainda em aberto)
+-O dólar tem buracos em feriados e fins de semana, e a Selic é diária. Como alinhar as duas séries na gold (repetir o último valor do dólar nos dias sem cotação, ou comparar só nos dias úteis)?
