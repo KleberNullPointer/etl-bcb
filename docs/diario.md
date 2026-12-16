@@ -93,7 +93,9 @@ Três funções:
 
 ### Minhas impressões
 
-_(escreva aqui, do seu jeito: o que te surpreendeu? O que foi mais difícil? O que achou de ver o erro 304 no meio da extração? Algo te lembrou o curso?)_
+
+Gastei um bom tempo configurando ambientes pro desenvolvimento da pipeline etl, descrevendo as versões, foi bem interessante pra entender como deixar meu trabalho mais legivel e facilitar a reprodutibilidade dos métodos aqui envolvidos. Ao explorar os dados achei também interessante que alguns dados deram erro no momento da requisição como os dado de IPCA e a partir disso tive que tomar uma decisão sobre como tratar esse erro. O que eu estou gastando mais tempo é com probelmas de alto nível e documentaçã do que com código em si. Inclusive tenho suado o Claude pra dar suporte no código no que eu achar que é preciso, refatorar meu código, ou fazer análises de possibilidades.
+_(Lembrar de escrever: O que foi mais difícil? O que achei de ver o erro 304 no meio da extração? Algo que me lembrou o curso?)_
 
 ### Decisões ainda em aberto
 
@@ -101,12 +103,58 @@ _(escreva aqui, do seu jeito: o que te surpreendeu? O que foi mais difícil? O q
 - **Falha parcial:** hoje, se uma janela falha, as anteriores ficam salvas. Prefiro assim ou tudo-ou-nada?
 - **Série mensal:** para o IPCA, dividir em janelas de 10 anos é desnecessário. Vale uma regra especial por tipo de série?
 
-### Dúvidas abertas
 
-- Como juntar séries com frequências diferentes (dólar só em dias úteis, Selic todos os dias, IPCA mensal)?
+## Fase 2: transformação e carga (silver)
+
+### 2.1 Modelagem dos dados
+
+**Contexto:** antes de escrever qualquer código de transformação, desenhei como os dados ficam guardados no Postgres (camada silver). A modelagem seguiu as três etapas do curso: conceitual, lógico e (a seguir) físico.
+
+**Decisão principal: formato longo (opção B).** Em vez de uma tabela por série (dólar, Selic, IPCA), escolhi duas tabelas genéricas: uma de séries (o "catálogo") e uma de observações (os valores). Motivo: quero expandir o projeto com o yfinance, e com esse formato uma fonte nova vira linhas novas no catálogo, sem tabelas novas e sem repetir o código de carga. Em troca, a coluna `valor` mistura unidades (R$, % ao ano, % ao mês), então a descrição de cada série precisa estar no catálogo.
+
+**Entidades:** Série, Observação e Carga.
+
+**Outras decisões:**
+
+| Decisão | O que escolhi | Por quê |
+|---|---|---|
+| Identificar a série | Chave composta `(fonte, cod_fonte)` | O código do BCB é número e o do yfinance é texto; a observação fica legível sem consultar o catálogo. Custo: essas duas colunas se repetem em cada observação |
+| Tipo do valor | `NUMERIC` sem restrição | Exatidão, sem erro de arredondamento e sem truncar casas decimais |
+| Rastreabilidade | Tabela de cargas separada, com primeira e última carga em cada observação | Saber quando e por qual execução cada linha entrou e foi atualizada pela última vez |
+| Periodicidade | Coluna descritiva na série | Documenta como a série funciona (diária, mensal); a validação fica para a Fase 3 |
+| Métrica | Faz parte da chave da observação; nas séries do BCB, o nome é `valor` | Ações têm vários valores por data (abertura, fechamento...) e o modelo já deixa espaço para isso |
+| Fonte | Valores restritos (`BCB`, `YFINANCE`) | Evita variações de escrita que virariam fontes diferentes |
+
+**Com isso, resolvi duas dúvidas que estavam abertas da Fase 1:** a rastreabilidade (agora vem da tabela de cargas) e onde registrar a origem de cada linha.
+
+### O episódio da conversão no brModelo
+
+Desenhei o modelo conceitual no brModelo e converti automaticamente para o lógico. O resultado saiu errado: as chaves estrangeiras apareceram nas tabelas do lado oposto (a Série apontando para a Observação, e a Carga com duas colunas apontando para a Observação).
+
+Investiguei e vi que o brModelo lê a cardinalidade no sentido contrário ao que eu tinha entendido: o par `(mín, máx)` ao lado de uma entidade diz quantas ocorrências *dela* se associam a uma ocorrência da outra entidade. Invertendo os pares no conceitual, a conversão saiu certa.
+
+Outras limitações que percebi na ferramenta: ela não representa chave estrangeira composta (`(fonte, cod_fonte)` apareceu como uma coluna só, `idSérie`), e todos os tipos saem como `INT`. Por isso o modelo lógico definitivo é o que montei à mão em Mermaid, e os tipos reais vêm do SQL.
+
+**O que aprendi:** ferramenta de modelagem ajuda, mas não substitui conferir o resultado contra o que eu pretendia. Foi comparando o lógico gerado com o conceitual que percebi o erro.
+
+### Documentação
+
+A modelagem completa (diagramas, decisões e convenção de cardinalidade) está em `docs/modelagem.md`.
+
+### Minhas impressões
+
+A parte mais dificil da modelagem foi tentar entender o que seria melhor para adiçao de dados futuros, porque esse é um projeto onde eu queria colocar dados do yfinace para deixar análises mais robustas e tive que entender as vantanges de desvantagens de juntar Dolar,Selic e IPCA tudo em umas mesma tabela  ou uma tabela separada pra cada, é o tipo de levantamento que uma IA não pode fazer e é o tipode de decisão de alto nível de asbtração. Além disso, foi legal testar a ferramenta Brmodelo novamente, eu já tinha usado ela nas minhas aulas de Modelagem de banco de dados na UFABC, universidade onde estudo atualmente, tive alguns problemas com a ferramenta na hora de cinverter o modelo conceitual pro lógico, mas foi rápido e simples de resolver. Acredito que vai ser bem mais tranquilo de escrevr o SQL agora com os modelos bem definidos.
+
+### Pendências
+
+- Escrever `sql/01-schema.sql` com o modelo (nome final das tabelas, valores de `status` da carga, colunas `NOT NULL`).
+- Explorar os JSONs brutos com pandas antes de escrever a transformação: checar duplicados na fronteira entre janelas, ordem das datas, nulos e quantas casas decimais cada série tem (confirme se já fez).
+- Decidir como manter `valor` durante a transformação: texto ou `Decimal`, em vez de `float`, para preservar a exatidão até chegar ao `NUMERIC`.
+
+### Dúvidas abertas (atualizadas)
+
+- Como juntar séries com frequências diferentes (dólar só em dias úteis, Selic todos os dias, IPCA mensal)? Fica para a camada gold.
 - Como tratar o IPCA, que é variação mensal e não um índice acumulado (compor, não somar)?
-- As versões do meu ambiente (pandas 3.1.2) e as do container do Airflow vão coincidir na Fase 4?
-
-## Próximo passo
-
-Fase 2: transformação com pandas e carga no Postgres (camada silver).
+- As versões do meu ambiente e as do container do Airflow vão coincidir na Fase 4?
+- Falha parcial na extração: manter as janelas já salvas ou tudo-ou-nada? (ainda em aberto)
+- Série mensal: vale uma regra especial para não dividir o IPCA em janelas de 10 anos? (ainda em aberto)
