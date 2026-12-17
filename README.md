@@ -48,6 +48,42 @@ Particularidades da API que moldaram o código:
 - Os erros da API têm dois formatos de JSON diferentes; a extração reconhece ambos e inclui a mensagem do BCB na exceção.
 - Há cache na frente da API, e uma resposta `304` com corpo vazio já apareceu uma vez durante a extração.
 
+## Fonte dos dados
+
+Todos os dados vêm do **SGS (Sistema Gerenciador de Séries Temporais)** do Banco Central do Brasil, um serviço público e gratuito, **sem chave de API**. As séries são publicadas como dados abertos no [Portal de Dados Abertos do BCB](https://dadosabertos.bcb.gov.br), sob a licença Open Data Commons Open Database License (ODbL).
+
+### Como a API é consultada
+
+Endereço padrão, em que `{codigo}` é o código numérico da série:
+
+```text
+https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados?formato=json&dataInicial=dd/mm/aaaa&dataFinal=dd/mm/aaaa
+```
+
+Para ver só os últimos valores (máximo de 20):
+
+```text
+https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados/ultimos/{N}?formato=json
+```
+
+Limites documentados pelo BCB: consultas por período aceitam no máximo 10 anos de diferença entre `dataInicial` e `dataFinal`, e é obrigatório usar filtros. Por isso a extração trabalha em janelas.
+
+Exemplos com as séries deste projeto (abra no navegador para ver o JSON):
+
+| Série | Últimos 5 valores |
+|---|---|
+| 1 (dólar) | <https://api.bcb.gov.br/dados/serie/bcdata.sgs.1/dados/ultimos/5?formato=json> |
+| 432 (Selic meta) | <https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados/ultimos/5?formato=json> |
+| 433 (IPCA) | <https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados/ultimos/5?formato=json> |
+
+### Como encontrar outras séries
+
+1. **Portal de Dados Abertos do BCB** ([dadosabertos.bcb.gov.br](https://dadosabertos.bcb.gov.br)): busque pelo nome do indicador. Cada série tem uma página no formato `https://dadosabertos.bcb.gov.br/dataset/<código>-sgs`, com a descrição e o endereço da API.
+2. **Consulta do SGS** ([www3.bcb.gov.br/sgspub](https://www3.bcb.gov.br/sgspub)): permite pesquisar por nome ou assunto e mostra o código, a periodicidade e a unidade de cada série.
+3. **Teste antes de usar:** monte a URL com `/dados/ultimos/5` e confira no navegador se a resposta é uma lista de `{"data": "dd/mm/aaaa", "valor": "..."}`.
+
+Para incluir uma série nova neste projeto, adicione-a ao catálogo (`silver.serie`) e à configuração de qualidade em `src/quality.py`; sem essa configuração, a validação recusa a série.
+
 ## Estrutura do repositório
 
 ```text
