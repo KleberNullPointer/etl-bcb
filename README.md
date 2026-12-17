@@ -68,6 +68,8 @@ https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados/ultimos/{N}?formato
 
 Limites documentados pelo BCB: consultas por período aceitam no máximo 10 anos de diferença entre `dataInicial` e `dataFinal`, e é obrigatório usar filtros. Por isso a extração trabalha em janelas.
 
+**Documentação da API:** o BCB não publica um manual único; a descrição do serviço fica no recurso `json_serie-sgs-<código>` (o item "JSON") de cada série no Portal de Dados Abertos. Um exemplo com os parâmetros e os limites: [recurso JSON da série 27803](https://dadosabertos.bcb.gov.br/dataset/27803-sgs/resource/226d3f10-7d05-445d-a2a6-df62b7d48fd5).
+
 Exemplos com as séries deste projeto (abra no navegador para ver o JSON):
 
 | Série | Últimos 5 valores |
@@ -78,7 +80,7 @@ Exemplos com as séries deste projeto (abra no navegador para ver o JSON):
 
 ### Como encontrar outras séries
 
-1. **Portal de Dados Abertos do BCB** ([dadosabertos.bcb.gov.br](https://dadosabertos.bcb.gov.br)): busque pelo nome do indicador. Cada série tem uma página no formato `https://dadosabertos.bcb.gov.br/dataset/<código>-sgs`, com a descrição e o endereço da API.
+1. **Portal de Dados Abertos do BCB** ([dadosabertos.bcb.gov.br](https://dadosabertos.bcb.gov.br)): busque pelo nome do indicador. Cada série tem uma página própria, com o código SGS, a periodicidade e a unidade de medida, e com os recursos de acesso (JSON, CSV, SOAP e o gráfico no SGS). Exemplo de página: [IPCA - Serviços](https://dadosabertos.bcb.gov.br/dataset/10844-indice-de-precos-ao-consumidor-amplo-ipca---servicos), código 10844.
 2. **Consulta do SGS** ([www3.bcb.gov.br/sgspub](https://www3.bcb.gov.br/sgspub)): permite pesquisar por nome ou assunto e mostra o código, a periodicidade e a unidade de cada série.
 3. **Teste antes de usar:** monte a URL com `/dados/ultimos/5` e confira no navegador se a resposta é uma lista de `{"data": "dd/mm/aaaa", "valor": "..."}`.
 
@@ -157,6 +159,37 @@ cd etl-bcb
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+
+# 3. Variáveis de ambiente (edite o .env e troque a senha)
+Copy-Item .env.example .env
+
+# 4. Subir o PostgreSQL (o schema é criado na primeira inicialização)
+docker compose up -d
+
+# 5. Rodar o pipeline
+python src/load.py
+```
+
+<!-- CONFIRMAR: ajuste o passo 5 para o comando real que executa extração, transformação, qualidade e carga -->
+
+Notas:
+
+- O `.env` fica só na sua máquina; o `.env.example` é o molde versionado.
+- Se a porta 5432 já estiver ocupada (por exemplo, por um PostgreSQL instalado no Windows), defina `POSTGRES_PORT=5433` no `.env`. O Compose e o `load.py` leem a mesma variável.
+- O container publica a porta apenas em `127.0.0.1`.
+- Para recriar o banco do zero: `docker compose down -v` e depois `docker compose up -d`.
+
+## Stack
+
+Python, pandas, requests, PostgreSQL, Docker Compose e psycopg. Planejados: Airflow, pytest, ruff e GitHub Actions.
+
+## Próximos passos
+
+- Integrar a validação de qualidade ao fluxo de carga e testar com dados ruins de propósito.
+- Orquestrar com Airflow, distinguindo erros passageiros (304, 5xx, timeout) de definitivos (400, 406) para o retry.
+- Construir a camada gold, resolvendo o alinhamento entre o dólar (só dias úteis) e a Selic (todos os dias).
+- Adicionar testes, lint e integração contínua.
+- Opcional: incluir o yfinance como segunda fonte.
 
 # 3. Variáveis de ambiente (edite o .env e troque a senha)
 Copy-Item .env.example .env
