@@ -95,7 +95,6 @@ Três funções:
 
 
 Gastei um bom tempo configurando ambientes pro desenvolvimento da pipeline etl, descrevendo as versões, foi bem interessante pra entender como deixar meu trabalho mais legivel e facilitar a reprodutibilidade dos métodos aqui envolvidos. Ao explorar os dados achei também interessante que alguns dados deram erro no momento da requisição como os dado de IPCA e a partir disso tive que tomar uma decisão sobre como tratar esse erro. O que eu estou gastando mais tempo é com probelmas de alto nível e documentaçã do que com código em si. Inclusive tenho suado o Claude pra dar suporte no código no que eu achar que é preciso, refatorar meu código, ou fazer análises de possibilidades.
-_(Lembrar de escrever: O que foi mais difícil? O que achei de ver o erro 304 no meio da extração? Algo que me lembrou o curso?)_
 
 ### Decisões ainda em aberto
 
@@ -262,3 +261,31 @@ Dependências novas fixadas no `requirements.txt`: `psycopg` e `psycopg-binary` 
 - Falha parcial na extração: manter as janelas já salvas ou tudo-ou-nada? (ainda em aberto)
 - Série mensal: vale uma regra especial para não dividir o IPCA em janelas de 10 anos? (ainda em aberto)
 -O dólar tem buracos em feriados e fins de semana, e a Selic é diária. Como alinhar as duas séries na gold (repetir o último valor do dólar nos dias sem cotação, ou comparar só nos dias úteis)?
+
+## Fase 3: qualidade de dados
+
+### 3.1 Exploração e definição dos limiares
+
+Para não definir os limiares no chute, consultei em SQL os máximos e mínimos de cada série no histórico carregado na silver (2016 a 2026).
+
+| Série | Mínimo | Máximo | Faixa aceita | Frescor máximo |
+|---|---|---|---|---|
+| Dólar | 3.0510 | 6.2086 | 2.0 a 10.0 | 7 dias |
+| Selic meta | 2.00 | 15.00 | 0.5 a 30.0 | 7 dias |
+| IPCA | -0.68 | 1.62 | -2.0 a 4.0 | 80 dias |
+
+A faixa aceita tem folga em relação ao histórico. Os valores negativos do IPCA são deflação e são válidos.
+
+Também defini os outros parâmetros:
+- **Salto diário do dólar:** 5%. O percentil 99,9 é 4,52% e o máximo observado foi 9,19%.
+- **Intervalo máximo do dólar:** 5 dias, o maior já observado.
+- **Data futura:** 1 dia de folga, porque a API usa UTC.
+- **Frescor do IPCA:** 80 dias, porque o atraso normal vai de cerca de 40 a 70 dias.
+
+### 3.2 Implementação (`src/quality.py`)
+
+As regras rodam antes da carga. Um ERRO aborta a execução inteira; um AVISO só é registrado no log. A lista completa está em `docs/qualidade.md`.
+
+### Pendências
+- Como o salto é avaliado no histórico inteiro, avisos antigos vão se repetir.
+- Regras pós-carga (10 e 11) adiadas.
