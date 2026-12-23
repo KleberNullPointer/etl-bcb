@@ -1,16 +1,10 @@
 """Carga: DataFrame transformado -> tabelas da camada silver no Postgres."""
 import logging
 import os
-from pathlib import Path
 
 import pandas as pd
 import psycopg
 from dotenv import load_dotenv
-
-try:  # permite rodar como script (python src\load.py) ou importar como módulo
-    from transform import PASTA_RAW_PADRAO, transformar_serie
-except ImportError:  # pragma: no cover
-    from src.transform import PASTA_RAW_PADRAO, transformar_serie
 
 log = logging.getLogger(__name__)
 
@@ -106,21 +100,19 @@ def resumo_carga(conn: psycopg.Connection, carga_id: int) -> dict:
     return {"inseridas": inseridas, "atualizadas": atualizadas}
 
 
-def executar_carga(codigos: list[int], pasta_raw: Path = PASTA_RAW_PADRAO) -> dict:
-    """Uma carga por execução: transforma e carrega todas as séries, tudo ou nada.
+def executar_carga(df: pd.DataFrame) -> dict:
+    """Uma carga por execução: grava todas as séries do DataFrame, tudo ou nada.
 
-    Se qualquer série falhar, os dados desta execução são desfeitos, a carga fica
-    registrada como 'falha' e a exceção sobe para quem chamou.
+    Se a gravação falhar, os dados são desfeitos, a carga fica registrada como
+    'falha' e a exceção sobe para quem chamou.
     """
     with conectar() as conn:
         carga_id = iniciar_carga(conn)
         log.info("carga %s iniciada", carga_id)
         try:
             with conn.transaction():
-                for codigo in codigos:
-                    df = transformar_serie(codigo, pasta_raw)
-                    n = carregar_observacoes(conn, df, carga_id)
-                    log.info("série %s: %d linhas processadas", codigo, n)
+                n = carregar_observacoes(conn, df, carga_id)
+                log.info("%d linhas processadas", n)
         except Exception:
             finalizar_carga(conn, carga_id, "falha")
             log.error("carga %s falhou; dados desta execução desfeitos", carga_id)
@@ -129,8 +121,3 @@ def executar_carga(codigos: list[int], pasta_raw: Path = PASTA_RAW_PADRAO) -> di
         resumo = {"carga_id": carga_id, **resumo_carga(conn, carga_id)}
         log.info("carga %s concluída: %s", carga_id, resumo)
         return resumo
-
-
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    print(executar_carga([1, 432, 433]))

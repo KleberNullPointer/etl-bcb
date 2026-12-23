@@ -1,4 +1,5 @@
 .env
+scratch/
 # Python
 __pycache__/
 *.pyc

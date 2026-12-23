@@ -289,3 +289,12 @@ As regras rodam antes da carga. Um ERRO aborta a execução inteira; um AVISO s�
 ### Pendências
 - Como o salto é avaliado no histórico inteiro, avisos antigos vão se repetir.
 - Regras pós-carga (10 e 11) adiadas.
+
+## Fase 4: orquestração com Airflow
+
+- Airflow 3.4.1 no Docker, em modo `standalone`, com as bibliotecas do projeto em um ambiente virtual separado.
+- DAG `etl_bcb`: extrair (uma tarefa por série) → transformar → validar → carregar, todo dia às 20h.
+- Separei as etapas para ver no grafo onde uma execução falha. Em troca, passei a gravar um CSV intermediário.
+- Retry: 3 novas tentativas com 5 minutos de intervalo, só para erros passageiros.
+
+**Episódio do timeout:** na primeira execução completa, a extração do dólar falhou porque a API não respondeu em 30 segundos. A nova tentativa passou sem intervenção, e as outras séries não precisaram ser refeitas.

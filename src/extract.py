@@ -21,6 +21,19 @@ PASTA_RAW_PADRAO = Path(__file__).resolve().parent.parent / "data" / "raw"
 class ErroSGS(Exception):
     """Erro devolvido pela API do SGS, falha de rede ou resposta inesperada."""
 
+    def __init__(self, mensagem: str, status: int | None = None):
+        super().__init__(mensagem)
+        self.status = status  # None quando nem houve resposta (rede)
+
+    @property
+    def definitivo(self) -> bool:
+        """4xx não passa tentando de novo (exceto timeout e excesso de requisições)."""
+        return (
+            self.status is not None
+            and 400 <= self.status < 500
+            and self.status not in (408, 429)
+        )
+
 
 def _mensagem_da_api(corpo, texto_bruto: str) -> str:
     """Extrai a explicação do BCB. A API usa dois formatos de erro diferentes."""
@@ -81,7 +94,8 @@ def extrair_janela(codigo: int, inicio: date, fim: date) -> list[dict]:
     if not resp.ok:
         raise ErroSGS(
             f"HTTP {resp.status_code} ({contexto}): "
-            f"{_mensagem_da_api(corpo, resp.text)}"
+            f"{_mensagem_da_api(corpo, resp.text)}",
+            status=resp.status_code,
         )
     if not isinstance(corpo, list):
         raise ErroSGS(
@@ -96,8 +110,8 @@ def extrair_serie(
 ) -> list[Path]:
     """Percorre as janelas, salva cada JSON bruto e devolve os caminhos.
 
-    Arquivos: <pasta_saida>/<codigo>/<inicio>_<fim>.json. Rodar de novo
-    sobrescreve os mesmos arquivos (idempotente). Se uma janela falhar, as
+    Arquivos: <pasta_saida>/<codigo>/<inicio>.json. Rodar de novo, mesmo em
+    outro dia, sobrescreve os mesmos arquivos (idempotente). Se uma janela falhar, as
     anteriores já estão salvas e a exceção sobe para quem chamou.
     """
     pasta = pasta_saida / str(codigo)
@@ -106,7 +120,7 @@ def extrair_serie(
     caminhos = []
     for ini, f in gerar_janelas(inicio, fim):
         dados = extrair_janela(codigo, ini, f)
-        destino = pasta / f"{ini.isoformat()}_{f.isoformat()}.json"
+        destino = pasta / f"{ini.isoformat()}.json"
         # Escreve num arquivo temporário e renomeia: nunca fica JSON pela metade.
         temporario = destino.with_suffix(".json.tmp")
         temporario.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
