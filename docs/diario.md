@@ -298,3 +298,4 @@ As regras rodam antes da carga. Um ERRO aborta a execução inteira; um AVISO s�
 - Retry: 3 novas tentativas com 5 minutos de intervalo, só para erros passageiros.
 
 **Episódio do timeout:** na primeira execução completa, a extração do dólar falhou porque a API não respondeu em 30 segundos. A nova tentativa passou sem intervenção, e as outras séries não precisaram ser refeitas.
+
